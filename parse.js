@@ -6,7 +6,12 @@ const TG_ALARM_URL = 'https://' + 't.me/s/zoe_alarm';
 
 function fetchHtml(url) {
   return new Promise((resolve, reject) => {
-    https.get(url, (res) => {
+    const options = {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+      }
+    };
+    https.get(url, options, (res) => {
       let data = '';
       res.on('data', chunk => data += chunk);
       res.on('end', () => resolve(data));
@@ -55,24 +60,25 @@ function cleanMessage(rawHtml) {
 
 async function run() {
   const html = await fetchHtml(TG_ALARM_URL);
+  console.log('Отримано символів HTML:', html.length);
+
   const messages = html.split('tgme_widget_message_text');
-  
+  console.log('Знайдено повідомлень:', messages.length - 1);
+
   let latestScheduleText = '';
   let scheduleHeader = '';
   const alarms = [];
 
-  // Проходимо повідомлення від найновіших до старіших
   for (let i = messages.length - 1; i > 0; i--) {
     const text = cleanMessage(messages[i]);
 
-    // 1. Шукаємо найсвіжіший пост із графіком по чергах (1.1 та 6.2)
     if (!latestScheduleText && text.includes('1.1:') && text.includes('6.2:')) {
       latestScheduleText = text;
       const firstLine = text.split('\n').find(line => line.includes('ГПВ') || line.includes('відключень'));
       scheduleHeader = firstLine ? firstLine.trim() : 'Актуальний ГПВ (ZOE_Alarm)';
+      console.log('Знайдено графік:', scheduleHeader);
     }
 
-    // 2. Збираємо останні аварійні/планові повідомлення по Запоріжжю (окрім самого поста з ГПВ)
     if (!text.includes('1.1:') && alarms.length < 3 && (text.includes('Запоріжжя') || text.includes('відновлення') || text.includes('ремонтних'))) {
       alarms.push(text.slice(0, 260) + (text.length > 260 ? '...' : ''));
     }
@@ -107,7 +113,7 @@ async function run() {
   };
 
   const status = await updateGist(result);
-  console.log('Gist оновлено з ZOE_Alarm, статус:', status);
+  console.log('Gist оновлено, статус:', status);
 }
 
 run();
