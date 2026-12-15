@@ -3,12 +3,13 @@ const https = require('https');
 const GIST_ID = process.env.GIST_ID;
 const GIST_TOKEN = process.env.GIST_TOKEN;
 const TG_ALARM_URL = 'https://' + 't.me/s/zoe_alarm';
+const TG_NEWS_URL = 'https://' + 't.me/s/zoda_gov_ua';
 
 function fetchHtml(url) {
   return new Promise((resolve, reject) => {
     const options = {
       headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
       }
     };
     https.get(url, options, (res) => {
@@ -50,6 +51,7 @@ function updateGist(content) {
 function cleanMessage(rawHtml) {
   return rawHtml
     .split('</div>')[0]
+    .replace(/^[^>]+>/, '')
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<[^>]+>/g, '')
     .replace(/&nbsp;/g, ' ')
@@ -59,28 +61,19 @@ function cleanMessage(rawHtml) {
 }
 
 async function run() {
+  // 1. Збираємо графіки світла з ZOE_Alarm
   const html = await fetchHtml(TG_ALARM_URL);
-  console.log('Отримано символів HTML:', html.length);
-
   const messages = html.split('tgme_widget_message_text');
-  console.log('Знайдено повідомлень:', messages.length - 1);
-
   let latestScheduleText = '';
   let scheduleHeader = '';
-  const alarms = [];
 
   for (let i = messages.length - 1; i > 0; i--) {
     const text = cleanMessage(messages[i]);
-
     if (!latestScheduleText && text.includes('1.1:') && text.includes('6.2:')) {
       latestScheduleText = text;
       const firstLine = text.split('\n').find(line => line.includes('ГПВ') || line.includes('відключень'));
       scheduleHeader = firstLine ? firstLine.trim() : 'Актуальний ГПВ (ZOE_Alarm)';
-      console.log('Знайдено графік:', scheduleHeader);
-    }
-
-    if (!text.includes('1.1:') && alarms.length < 3 && (text.includes('Запоріжжя') || text.includes('відновлення') || text.includes('ремонтних'))) {
-      alarms.push(text.slice(0, 260) + (text.length > 260 ? '...' : ''));
+      break;
     }
   }
 
@@ -104,16 +97,31 @@ async function run() {
     }
   });
 
+  // 2. Збираємо 3 свіжі новини Запоріжжя з каналу ЗОВА
+  const newsHtml = await fetchHtml(TG_NEWS_URL);
+  const newsMessages = newsHtml.split('tgme_widget_message_text');
+  const news = [];
+
+  for (let i = newsMessages.length - 1; i > 0 && news.length < 3; i--) {
+    const text = cleanMessage(newsMessages[i]);
+    if (text.length > 40) {
+      news.push({
+        id: String(i),
+        text: text.slice(0, 220) + (text.length > 220 ? '...' : '')
+      });
+    }
+  }
+
   const now = new Date().toLocaleString('uk-UA', { timeZone: 'Europe/Kyiv' });
   const result = {
     updatedAt: now,
     header: scheduleHeader,
     queues,
-    alarms
+    news
   };
 
   const status = await updateGist(result);
-  console.log('Gist оновлено, статус:', status);
+  console.log('Gist оновлено (світло + новини ЗОВА), статус:', status);
 }
 
 run();
