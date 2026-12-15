@@ -2,7 +2,7 @@ const https = require('https');
 
 const GIST_ID = process.env.GIST_ID;
 const GIST_TOKEN = process.env.GIST_TOKEN;
-const TG_URL = 'https://' + 't.me/s/Zaporizhzhyaoblenergo';
+const TG_ALARM_URL = 'https://' + 't.me/s/zoe_alarm';
 
 function fetchHtml(url) {
   return new Promise((resolve, reject) => {
@@ -42,35 +42,51 @@ function updateGist(content) {
   });
 }
 
+function cleanMessage(rawHtml) {
+  return rawHtml
+    .split('</div>')[0]
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&')
+    .trim();
+}
+
 async function run() {
-  const html = await fetchHtml(TG_URL);
+  const html = await fetchHtml(TG_ALARM_URL);
   const messages = html.split('tgme_widget_message_text');
   
-  // Шукаємо найсвіжіше повідомлення з графіком відключень
   let latestScheduleText = '';
+  let scheduleHeader = '';
+  const alarms = [];
+
+  // Проходимо повідомлення від найновіших до старіших
   for (let i = messages.length - 1; i > 0; i--) {
-    const cleanText = messages[i]
-      .split('</div>')[0]
-      .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<[^>]+>/g, '')
-      .replace(/&nbsp;/g, ' ');
+    const text = cleanMessage(messages[i]);
 
-    if (cleanText.includes('1.1') && (cleanText.includes('ГПВ') || cleanText.includes('черг'))) {
-      latestScheduleText = cleanText;
-      break;
+    // 1. Шукаємо найсвіжіший пост із графіком по чергах (1.1 та 6.2)
+    if (!latestScheduleText && text.includes('1.1:') && text.includes('6.2:')) {
+      latestScheduleText = text;
+      const firstLine = text.split('\n').find(line => line.includes('ГПВ') || line.includes('відключень'));
+      scheduleHeader = firstLine ? firstLine.trim() : 'Актуальний ГПВ (ZOE_Alarm)';
     }
-  }
 
-  if (!latestScheduleText) {
-    console.log('Нових графіків у останніх повідомленнях не знайдено.');
-    return;
+    // 2. Збираємо останні аварійні/планові повідомлення по Запоріжжю (окрім самого поста з ГПВ)
+    if (!text.includes('1.1:') && alarms.length < 3 && (text.includes('Запоріжжя') || text.includes('відновлення') || text.includes('ремонтних'))) {
+      alarms.push(text.slice(0, 260) + (text.length > 260 ? '...' : ''));
+    }
   }
 
   const queueNames = ['1.1', '1.2', '2.1', '2.2', '3.1', '3.2', '4.1', '4.2', '5.1', '5.2', '6.1', '6.2'];
   const queues = {};
 
   queueNames.forEach(q => {
-    const regex = new RegExp(`${q}[^\\n]*`, 'g');
+    if (!latestScheduleText) {
+      queues[q] = ['Графік у останніх повідомленнях не знайдено'];
+      return;
+    }
+    const regex = new RegExp(`${q}:[^\\n]*`, 'g');
     const match = latestScheduleText.match(regex);
     if (match && match[0]) {
       const timeRanges = match[0].match(/\d{2}:\d{2}\s*[-–—]\s*\d{2}:\d{2}/g);
@@ -78,15 +94,20 @@ async function run() {
         ? timeRanges.map(t => `${t} (Немає світла)`)
         : ['Відключень за графіком не заплановано'];
     } else {
-      queues[q] = ['Немає даних у поточному повідомленні'];
+      queues[q] = ['Відключень за графіком не заплановано'];
     }
   });
 
   const now = new Date().toLocaleString('uk-UA', { timeZone: 'Europe/Kyiv' });
-  const result = { updatedAt: now, queues };
+  const result = {
+    updatedAt: now,
+    header: scheduleHeader,
+    queues,
+    alarms
+  };
 
   const status = await updateGist(result);
-  console.log('Gist оновлено, статус:', status);
+  console.log('Gist оновлено з ZOE_Alarm, статус:', status);
 }
 
 run();
