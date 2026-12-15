@@ -2,7 +2,7 @@ const https = require('https');
 
 const GIST_ID = process.env.GIST_ID;
 const GIST_TOKEN = process.env.GIST_TOKEN;
-const TG_URL = 'https://t.me';
+const TG_URL = 'https://' + 't.me/s/Zaporizhzhyaoblenergo';
 
 function fetchHtml(url) {
   return new Promise((resolve, reject) => {
@@ -20,7 +20,7 @@ function updateGist(content) {
   });
 
   const options = {
-    hostname: 'https://github.com',
+    hostname: 'api.' + 'github.com',
     path: `/gists/${GIST_ID}`,
     method: 'PATCH',
     headers: {
